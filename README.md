@@ -13,8 +13,8 @@
 > **Consequence:** the upstream GL examples (e.g. `example/ivy/ios`, the GL
 > `app` demos) no longer build for Android/iOS — this is intentional, to avoid
 > maintaining a dual GL/WebGPU app layer. `cmd/gomobile` also gained: unsigned
-> iOS-simulator builds, GLES3 headers on iOS, an arm64 iOS-simulator
-> `libwgpu_native.a` slice (`wgpunative/`), and `-ldflags` pass-through for
+> iOS-simulator builds, GLES3 headers on iOS, linking the arm64 iOS-simulator
+> `libwgpu_native.a` slice the engine installs (`platform/wgpu`), and `-ldflags` pass-through for
 > Apple builds. See `example/enjin-wgpu-ios/` for the iOS render spike.
 
 [![Go Reference](https://pkg.go.dev/badge/golang.org/x/mobile.svg)](https://pkg.go.dev/golang.org/x/mobile)
