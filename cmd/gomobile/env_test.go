@@ -158,3 +158,13 @@ func TestNdkRoot(t *testing.T) {
 		}
 	})
 }
+
+// Android libraries are linked for 16 KB pages, keeping the caller's own flags.
+func TestAndroidLDFlags16KPages(t *testing.T) {
+	if got := androidLDFlags(""); got != "-Wl,-z,max-page-size=16384" {
+		t.Errorf("androidLDFlags(\"\") = %q", got)
+	}
+	if got := androidLDFlags("-lfoo"); got != "-lfoo -Wl,-z,max-page-size=16384" {
+		t.Errorf("androidLDFlags(-lfoo) = %q", got)
+	}
+}

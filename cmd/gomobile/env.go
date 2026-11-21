@@ -190,6 +190,7 @@ func envInit() (err error) {
 				"CC=" + clang,
 				"CXX=" + clangpp,
 				"CGO_ENABLED=1",
+				"CGO_LDFLAGS=" + androidLDFlags(os.Getenv("CGO_LDFLAGS")),
 			}
 			if arch == "arm" {
 				androidEnv[arch] = append(androidEnv[arch], "GOARM=7")
@@ -662,4 +663,12 @@ var ndk = ndkConfig{
 func xcodeAvailable() bool {
 	err := exec.Command("xcrun", "xcodebuild", "-version").Run()
 	return err == nil
+}
+
+// androidLDFlags is the caller's CGO_LDFLAGS with the library's segments aligned to
+// 16 KB pages. Android 15 and later run on devices with 16 KB memory pages, and Google
+// Play requires every native library aligned to them; NDK r28 and later align so by
+// default, older NDKs (r26, r27) only with this flag. It's harmless on 4 KB devices.
+func androidLDFlags(caller string) string {
+	return strings.TrimSpace(caller + " -Wl,-z,max-page-size=16384")
 }
