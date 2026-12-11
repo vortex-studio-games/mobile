@@ -50,6 +50,7 @@ static jmethodID find_static_method(JNIEnv *env, jclass clazz, const char *name,
 
 static jmethodID key_rune_method;
 static jmethodID ime_inset_method;
+static jmethodID take_typed_method;
 static jmethodID back_pressed_method;
 static jmethodID set_clipboard_method;
 static jmethodID bio_state_method;
@@ -100,6 +101,7 @@ void ANativeActivity_onCreate(ANativeActivity *activity, void* savedState, size_
 		current_class = (*env)->NewGlobalRef(env, current_class);
 		key_rune_method = find_static_method(env, current_class, "getRune", "(III)I");
 		ime_inset_method = find_static_method(env, current_class, "getImeInset", "()I");
+		take_typed_method = find_static_method(env, current_class, "takeTypedText", "()[B");
 		back_pressed_method = find_static_method(env, current_class, "getBackPressed", "()Z");
 		set_clipboard_method = find_static_method(env, current_class, "setClipboard", "(Ljava/lang/String;)V");
 		bio_state_method = find_static_method(env, current_class, "getBiometricState", "()I");
@@ -290,6 +292,21 @@ void finishActivity(JNIEnv* env) {
 // getImeInset returns how many pixels of the window the keyboard covers.
 int32_t getImeInset(JNIEnv* env) {
 	return (int32_t)(*env)->CallStaticIntMethod(env, current_class, ime_inset_method);
+}
+
+// takeTypedText returns what the soft keyboard typed since the last call, as
+// UTF-8 of *len bytes (malloc'd, the caller frees), or NULL when nothing was.
+char* takeTypedText(JNIEnv* env, int32_t* len) {
+	jbyteArray a = (jbyteArray)(*env)->CallStaticObjectMethod(env, current_class, take_typed_method);
+	if (a == NULL) {
+		return NULL;
+	}
+	jsize n = (*env)->GetArrayLength(env, a);
+	char* out = malloc(n > 0 ? n : 1);
+	(*env)->GetByteArrayRegion(env, a, 0, n, (jbyte*)out);
+	(*env)->DeleteLocalRef(env, a);
+	*len = (int32_t)n;
+	return out;
 }
 
 int32_t getKeyRune(JNIEnv* env, AInputEvent* e) {

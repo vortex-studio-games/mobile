@@ -37,6 +37,7 @@ package app
 
 int32_t getKeyRune(JNIEnv* env, AInputEvent* e);
 int32_t getImeInset(JNIEnv* env);
+char* takeTypedText(JNIEnv* env, int32_t* len);
 int32_t getBackPressed(JNIEnv* env);
 void setClipboard(JNIEnv* env, const char* text);
 int32_t biometricAvailable(JNIEnv* env);
@@ -332,6 +333,26 @@ func IMEInsetPx() int {
 		return nil
 	})
 	return inset
+}
+
+// TakeTypedText returns what the soft keyboard typed since the last call: text,
+// with '\b' for each Backspace and '\n' for Enter. Text being composed arrives as
+// it changes, each change preceded by Backspaces that remove the previous version.
+//
+// The IME delivers text, not key events, so it does not come through Events as
+// key.Event; an app showing the keyboard polls this instead, once per frame.
+func TakeTypedText() string {
+	var out string
+	mobileinit.RunOnJVM(func(vm, env, ctx uintptr) error {
+		var n C.int32_t
+		c := C.takeTypedText((*C.JNIEnv)(unsafe.Pointer(env)), &n)
+		if c != nil {
+			out = C.GoStringN(c, C.int(n))
+			C.free(unsafe.Pointer(c))
+		}
+		return nil
+	})
+	return out
 }
 
 // HideSoftKeyboard hides the Android soft keyboard.

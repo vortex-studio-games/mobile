@@ -18,6 +18,10 @@ func HideSoftKeyboard() {
 	// No-op on desktop/iOS
 }
 
+// TakeTypedText is always empty off Android: no other host here has a soft
+// keyboard that types into the app this way.
+func TakeTypedText() string { return "" }
+
 // IMEInsetPx is 0 off Android: no other host reports a keyboard inset.
 func IMEInsetPx() int { return 0 }
 

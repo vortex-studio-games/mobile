@@ -28,6 +28,12 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.text.InputType;
+import android.view.KeyEvent;
+import android.view.ViewGroup;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 
 public class GoNativeActivity extends NativeActivity {
@@ -98,6 +104,7 @@ public class GoNativeActivity extends NativeActivity {
 				WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
 						| WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
 		watchImeInsets();
+		addTextInputView();
 
 		// Enable rendering into display cutout area (notch) for API 28+
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -724,9 +731,12 @@ public class GoNativeActivity extends NativeActivity {
 					// The window has to be able to take focus before anything
 					// will show a keyboard over it.
 					View decorView = getWindow().getDecorView();
-					decorView.setFocusable(true);
-					decorView.setFocusableInTouchMode(true);
-					decorView.requestFocus();
+					View target = textInputView != null ? textInputView : decorView;
+					target.requestFocus();
+					InputMethodManager focusImm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+					if (focusImm != null) {
+						focusImm.restartInput(target);
+					}
 
 					// API 30+ is the supported path. toggleSoftInput with
 					// SHOW_FORCED, which this used to call, is deprecated and
@@ -740,7 +750,7 @@ public class GoNativeActivity extends NativeActivity {
 					}
 					InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
 					if (imm != null) {
-						imm.showSoftInput(decorView, InputMethodManager.SHOW_IMPLICIT);
+						imm.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT);
 						Log.i("Go", "showSoftKeyboard: showSoftInput called");
 					}
 				} catch (Exception e) {
@@ -774,5 +784,146 @@ public class GoNativeActivity extends NativeActivity {
 				}
 			}
 		});
+	}
+
+	// ---- soft keyboard text ----
+	//
+	// The IME needs a focused view that is a text editor. Without one it gets a null
+	// editor (inputType 0), and Gboard then leaves its keys out of its touchable
+	// region: the keyboard is drawn, but taps on it fall through to the surface below.
+	// textInputView is that editor: 1x1, invisible, never drawn into.
+	//
+	// What the IME types is queued for Go, which polls takeTypedText (the same polling
+	// shape as the rest of this file) and gets it as text, with \b for Backspace and
+	// \n for Enter. Text cannot go through key events: an AKeyEvent carries a key
+	// code, not characters, so anything off the key map (ñ, é, ¿, CJK) would be lost.
+	private static View textInputView;
+	private static final StringBuilder typedText = new StringBuilder();
+
+	private void addTextInputView() {
+		textInputView = new TextInputView(this);
+		addContentView(textInputView, new ViewGroup.LayoutParams(1, 1));
+	}
+
+	static void queueTyped(CharSequence text) {
+		synchronized (typedText) {
+			typedText.append(text);
+		}
+	}
+
+	static void queueBackspaces(int n) {
+		synchronized (typedText) {
+			for (int i = 0; i < n; i++) {
+				typedText.append('\b');
+			}
+		}
+	}
+
+	// takeTypedText hands over what was typed since the last call, as UTF-8 (JNI's own
+	// string encoding is modified UTF-8, which splits characters outside the BMP).
+	static byte[] takeTypedText() {
+		synchronized (typedText) {
+			if (typedText.length() == 0) {
+				return null;
+			}
+			byte[] out = typedText.toString().getBytes(StandardCharsets.UTF_8);
+			typedText.setLength(0);
+			return out;
+		}
+	}
+
+	static final class TextInputView extends View {
+		TextInputView(Context ctx) {
+			super(ctx);
+			setFocusable(true);
+			setFocusableInTouchMode(true);
+		}
+
+		@Override
+		public boolean onCheckIsTextEditor() {
+			return true;
+		}
+
+		@Override
+		public InputConnection onCreateInputConnection(EditorInfo out) {
+			out.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+			// NO_EXTRACT_UI/NO_FULLSCREEN: in landscape the IME would otherwise cover
+			// the whole screen with its own copy of the field.
+			out.imeOptions = EditorInfo.IME_ACTION_DONE
+					| EditorInfo.IME_FLAG_NO_EXTRACT_UI
+					| EditorInfo.IME_FLAG_NO_FULLSCREEN;
+			return new TextInputConnection(this);
+		}
+	}
+
+	// TextInputConnection forwards edits instead of keeping them. Text being composed
+	// (a word Gboard may still change) is sent as it goes, and each change replaces
+	// what was sent before with Backspaces, so the app's field shows it live.
+	static final class TextInputConnection extends BaseInputConnection {
+		private int composing; // characters of composing text already sent
+
+		TextInputConnection(View view) {
+			super(view, false);
+		}
+
+		private void replaceComposing(CharSequence text) {
+			queueBackspaces(composing);
+			queueTyped(text);
+		}
+
+		@Override
+		public boolean commitText(CharSequence text, int newCursorPosition) {
+			replaceComposing(text);
+			composing = 0;
+			return true;
+		}
+
+		@Override
+		public boolean setComposingText(CharSequence text, int newCursorPosition) {
+			replaceComposing(text);
+			composing = Character.codePointCount(text, 0, text.length());
+			return true;
+		}
+
+		@Override
+		public boolean finishComposingText() {
+			composing = 0;
+			return true;
+		}
+
+		@Override
+		public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+			queueBackspaces(beforeLength);
+			return true;
+		}
+
+		@Override
+		public boolean performEditorAction(int actionCode) {
+			queueTyped("\n");
+			return true;
+		}
+
+		@Override
+		public boolean sendKeyEvent(KeyEvent event) {
+			if (event.getAction() == KeyEvent.ACTION_DOWN) {
+				switch (event.getKeyCode()) {
+				case KeyEvent.KEYCODE_ENTER:
+				case KeyEvent.KEYCODE_NUMPAD_ENTER:
+					queueTyped("\n");
+					return true;
+				case KeyEvent.KEYCODE_DEL:
+					queueBackspaces(1);
+					return true;
+				}
+			} else if (event.getAction() == KeyEvent.ACTION_UP) {
+				switch (event.getKeyCode()) {
+				case KeyEvent.KEYCODE_ENTER:
+				case KeyEvent.KEYCODE_NUMPAD_ENTER:
+				case KeyEvent.KEYCODE_DEL:
+					return true;
+				}
+			}
+			return super.sendKeyEvent(event);
+		}
 	}
 }
