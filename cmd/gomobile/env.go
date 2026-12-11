@@ -80,8 +80,13 @@ func platformTags(platform string) []string {
 	switch platform {
 	case "android":
 		return []string{"android"}
-	case "ios", "iossimulator":
+	case "ios":
 		return []string{"ios"}
+	case "iossimulator":
+		// cgo can't tell the simulator from a device (both are GOOS=ios), so the
+		// tag lets code link per simulator: vortex.studio/webgpu links wgpu-native's
+		// arm64-simulator library under it.
+		return []string{"ios", "iossimulator"}
 	case "macos":
 		return []string{"macos"}
 	case "maccatalyst":
@@ -265,16 +270,6 @@ func envInit() (err error) {
 			}
 
 			ldflags := cflags + " -arch " + archClang(arch)
-			// wgpu-native's iOS libraries are device-arm64 and x86_64-simulator,
-			// and cgo cannot tell device from simulator (both are GOOS=ios/arm64).
-			// Prepend the arm64-simulator archive so the static linker resolves
-			// the wgpu symbols from it first, making the engine's device
-			// -lwgpu_native a no-op.
-			if platform == "iossimulator" && arch == "arm64" {
-				if lib := iosSimWgpuLib(); lib != "" {
-					ldflags = lib + " " + ldflags
-				}
-			}
 
 			env = append(env,
 				"GOOS="+goos,
@@ -293,26 +288,6 @@ func envInit() (err error) {
 	}
 
 	return nil
-}
-
-// iosSimWgpuLib returns the absolute path to the arm64 iOS-simulator build of
-// libwgpu_native.a in the engine the current module builds against, or "" if it
-// cannot be located. The engine's tools/wgpulibs installs it (target
-// iossimulator/arm64) beside the libraries engine's platform/wgpu links.
-func iosSimWgpuLib() string {
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "vortex.studio/enjin").Output()
-	if err != nil {
-		return ""
-	}
-	dir := strings.TrimSpace(string(out))
-	if dir == "" {
-		return ""
-	}
-	lib := filepath.Join(dir, "platform", "wgpu", "lib", "iossimulator", "arm64", "libwgpu_native.a")
-	if _, err := os.Stat(lib); err != nil {
-		return ""
-	}
-	return lib
 }
 
 // abi maps GOARCH values to Android ABI strings.
